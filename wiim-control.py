@@ -7,7 +7,7 @@ import sys
 
 parser = argparse.ArgumentParser(description='WiiM desktop controller')
 parser.add_argument('--ip', default='192.168.8.193', help='WiiM IP address (default: %(default)s)')
-parser.add_argument('--action', choices=['volume-up', 'volume-down', 'mute', 'play-pause', 'next', 'previous', 'pause', 'resume'], help='Execute an action and exit without opening the GUI')
+parser.add_argument('--action', choices=['volume-up', 'volume-down', 'mute', 'play-pause', 'next', 'previous', 'pause', 'resume', 'poweroff'], help='Execute an action and exit without opening the GUI')
 args = parser.parse_args()
 WIIM_IP = args.ip
 VOLUME_STEP = 5
@@ -22,6 +22,11 @@ def api(command):
 
 
 def run_action(action):
+    if action == 'poweroff':
+        result = api('setShutdown:0')
+        if result.strip().upper() != 'OK':
+            raise RuntimeError(f'Unexpected WiiM response: {result}')
+        return
     if action in ('volume-up', 'volume-down', 'mute', 'play-pause'):
         state = json.loads(api('getPlayerStatus'))
         if action in ('volume-up', 'volume-down'):
@@ -88,6 +93,10 @@ class WiiMControl(Gtk.Window):
             if label == 'Mute':
                 self.mute_button = button
             controls.pack_start(button, True, True, 0)
+        power_button = Gtk.Button.new_from_icon_name('system-shutdown-symbolic', Gtk.IconSize.BUTTON)
+        power_button.set_tooltip_text('Power off WiiM')
+        power_button.connect('clicked', lambda _: self.poweroff())
+        controls.pack_start(power_button, False, False, 0)
         layout.pack_start(controls, False, False, 0)
         self.connect('destroy', Gtk.main_quit)
         self.refresh()
@@ -150,6 +159,16 @@ class WiiMControl(Gtk.Window):
             self.refresh()
         except Exception:
             self.set_title('WiiM — command failed')
+
+    def poweroff(self):
+        try:
+            run_action('poweroff')
+            self.set_title('WiiM — power off requested')
+            self.playback = 'unknown'
+            self.play_button.set_label('Play')
+            self.slider.set_tooltip_text(None)
+        except Exception:
+            self.set_title('WiiM — power off failed')
 
     def toggle_playback(self):
         if self.playback in ('play', 'playing'):
