@@ -3,10 +3,14 @@ import argparse
 import json
 import ssl
 import urllib.request
+from urllib.parse import quote, urlsplit
+from pathlib import Path
+import unicodedata
 import sys
 
 parser = argparse.ArgumentParser(description='WiiM desktop controller')
 parser.add_argument('--ip', default='192.168.8.193', help='WiiM IP address (default: %(default)s)')
+parser.add_argument('--radio-file', type=Path, default=Path(__file__).resolve().with_name('radio-stations.json'), help='Radio station JSON file (default: next to script)')
 parser.add_argument('--action', choices=['volume-up', 'volume-down', 'mute', 'play-pause', 'next', 'previous', 'pause', 'resume', 'poweroff'], help='Execute an action and exit without opening the GUI')
 args = parser.parse_args()
 WIIM_IP = args.ip
@@ -16,7 +20,9 @@ ssl_context = ssl._create_unverified_context()
 
 
 def api(command):
-    url = f'https://{WIIM_IP}/httpapi.asp?command={command}'
+    # Encode the command as one query value, including any nested URL parameters.
+    encoded = quote(command, safe=':/')
+    url = f'https://{WIIM_IP}/httpapi.asp?command={encoded}'
     with urllib.request.urlopen(url, context=ssl_context, timeout=2) as response:
         return response.read().decode()
 
@@ -93,6 +99,13 @@ class WiiMControl(Gtk.Window):
             if label == 'Mute':
                 self.mute_button = button
             controls.pack_start(button, True, True, 0)
+        radio_button = Gtk.Button.new_from_icon_name('network-wireless-symbolic', Gtk.IconSize.BUTTON)
+        if not Gtk.IconTheme.get_default().has_icon('network-wireless-symbolic'):
+            radio_button.set_label('📡')
+        radio_button.set_tooltip_text('Internet radio')
+        radio_button.connect('clicked', self.show_radio)
+        controls.pack_start(radio_button, False, False, 0)
+        self.radio_window = None
         power_button = Gtk.Button.new_from_icon_name('system-shutdown-symbolic', Gtk.IconSize.BUTTON)
         power_button.set_tooltip_text('Power off WiiM')
         power_button.connect('clicked', lambda _: self.poweroff())
@@ -101,6 +114,94 @@ class WiiMControl(Gtk.Window):
         self.connect('destroy', Gtk.main_quit)
         self.refresh()
         GLib.timeout_add_seconds(3, self.refresh)
+
+    def show_radio(self, _button):
+        # Reload on every opening, so editing the JSON never requires a restart.
+        if self.radio_window is not None:
+            self.radio_window.present()
+            return
+        window = Gtk.Window(title='Internet radio')
+        self.radio_window = window
+        window.set_transient_for(self)
+        window.set_destroy_with_parent(True)
+        window.set_keep_above(True)
+        window.set_default_size(340, 420)
+        window.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        window.connect('destroy', self.radio_window_closed)
+        window.connect('key-press-event', self.radio_key_press)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_border_width(5)
+        window.add(box)
+        try:
+            stations = json.loads(args.radio_file.read_text(encoding='utf-8'))
+            if not isinstance(stations, dict) or not stations:
+                raise ValueError('Expected a nonempty JSON object of station names and URLs')
+            for name, url in stations.items():
+                if not name.strip() or not isinstance(url, str):
+                    raise ValueError('Invalid station: ' + name)
+                parsed = urlsplit(url)
+                if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+                    raise ValueError('Invalid stream URL: ' + name)
+        except (OSError, ValueError) as exc:
+            label = Gtk.Label(label=f'Cannot load radio stations:\n{exc}')
+            label.set_line_wrap(True)
+            label.set_max_width_chars(40)
+            box.pack_start(label, False, False, 0)
+            window.show_all()
+            return
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(180)
+        box.pack_start(scroll, True, True, 0)
+        rows = Gtk.ListBox()
+        rows.set_selection_mode(Gtk.SelectionMode.NONE)
+        rows.set_activate_on_single_click(True)
+        scroll.add(rows)
+
+        def sort_key(name):
+            normalized = unicodedata.normalize('NFKD', name.casefold().replace('ł', 'l'))
+            return ''.join(c for c in normalized if not unicodedata.combining(c))
+
+        for name in sorted(stations, key=sort_key):
+            row = Gtk.ListBoxRow()
+            label = Gtk.Label(label=name, xalign=0)
+            label.set_margin_start(8)
+            label.set_margin_end(8)
+            label.set_margin_top(7)
+            label.set_margin_bottom(7)
+            row.add(label)
+            row.station_name = name
+            row.stream_url = stations[name]
+            rows.add(row)
+        rows.connect('row-activated', self.play_radio)
+        window.show_all()
+
+    def radio_window_closed(self, _window):
+        self.radio_window = None
+
+    def radio_key_press(self, window, event):
+        if event.keyval == 0xff1b:  # Escape
+            window.destroy()
+            return True
+        return False
+
+    def play_radio(self, _rows, row):
+        if self.radio_window is not None:
+            self.radio_window.destroy()
+        try:
+            result = api(f'setPlayerCmd:play:{row.stream_url}')
+            if result.strip().upper() != 'OK':
+                raise RuntimeError(f'Unexpected WiiM response: {result}')
+            self.set_title(f'WiiM — {row.station_name}')
+            self.refresh()
+        except Exception as exc:
+            dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+                                       message_type=Gtk.MessageType.ERROR,
+                                       buttons=Gtk.ButtonsType.CLOSE,
+                                       text=f'Cannot start {row.station_name}')
+            dialog.format_secondary_text(str(exc))
+            dialog.run()
+            dialog.destroy()
 
     def refresh(self):
         try:

@@ -1,0 +1,19 @@
+{
+    "Antyradio": "https://n-4-2.dcs.redcdn.pl/sc/o2/Eurozet/live/antyradio.livx?audio=5",
+    "Polskie Radio – Chopin": "https://stream85.polskieradio.pl/live/rytm.sdp/playlist.m3u8",
+    "Polskie Radio – Czwórka": "https://stream14.polskieradio.pl/pr4/pr4.sdp/playlist.m3u8",
+    "Polskie Radio – Dwójka": "https://stream12.polskieradio.pl/pr2/pr2.sdp/playlist.m3u8",
+    "Polskie Radio – Jedynka": "https://stream11.polskieradio.pl/pr1/pr1.sdp/playlist.m3u8",
+    "Polskie Radio – Trójka": "https://stream13.polskieradio.pl/pr3/pr3.sdp/playlist.m3u8",
+    "Polskie Radio 24": "https://stream15.polskieradio.pl/pr24/pr24.sdp/playlist.m3u8",
+    "Radio 357": "https://stream.radio357.pl",
+    "Radio ESKA – Warszawa": "http://waw.ic.smcdn.pl/2380-1.mp3",
+    "Radio Nowy Świat": "https://stream.nowyswiat.online/mp3",
+    "Radio ZET": "https://r.dcs.redcdn.pl/sc/o2/Eurozet/live/audio.livx?audio=5",
+    "Radio Złote Przeboje": "https://radiostream.pl/tuba8904-1.mp3",
+    "RMF Classic": "https://rs202-krk-cyfronet.rmfstream.pl/rmf_classic",
+    "RMF Classic Rock": "https://rs201-krk.rmfstream.pl/rmf_classic_rock",
+    "RMF Dance": "https://rs202-krk.rmfstream.pl/rmf_dance",
+    "RMF FM": "https://rs101-krk.rmfstream.pl/rmf_fm",
+    "TOK FM": "http://stream30.radiostream.pl/tuba10-1.mp3"
+}
