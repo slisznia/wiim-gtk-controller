@@ -1,5 +1,8 @@
 # WiiM GTK Controller
 
+<img src="ui-example.png" alt="WiiM GTK Controller interface" align="right">
+
+
 A lightweight, always-on-top desktop controller for WiiM audio devices on Linux. Built with Python 3 and GTK 3, it communicates directly with the WiiM local HTTPS API over your LAN. It was developed and tested with a WiiM Amp and Xubuntu (XFCE).
 
 Control your music without reaching for your phone or keeping the WiiM Home app open. The controller does not relay audio: the WiiM streams music itself.
