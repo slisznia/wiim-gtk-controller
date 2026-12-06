@@ -3,7 +3,7 @@ import argparse
 import json
 import ssl
 import urllib.request
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, unquote
 from pathlib import Path
 import unicodedata
 import sys
@@ -212,12 +212,12 @@ class WiiMControl(Gtk.Window):
             self.playback = state.get('status', 'unknown').lower()
             self.play_button.set_label('Pause' if self.playback in ('play', 'playing') else 'Play')
             self.mute_button.set_label('Unmute' if self.muted else 'Mute')
-            self.refresh_metadata()
+            self.refresh_metadata(state)
         except Exception:
             self.set_title('WiiM — unavailable')
         return True
 
-    def refresh_metadata(self):
+    def refresh_metadata(self, state):
         # Metadata is optional: failure must not affect playback controls.
         fallback = f'WiiM — {WIIM_IP}'
         try:
@@ -233,6 +233,16 @@ class WiiMControl(Gtk.Window):
 
             artist, title, album = (field(k) for k in ('artist', 'title', 'album'))
             caption = ' — '.join(x for x in (artist, title) if x)
+            # Radio metadata often reports the stream URL instead of a title.
+            # Match against the external configuration, not a hard-coded name.
+            candidates = [title, field('uri'), field('url'), field('streamUrl'),
+                          field('trackId'), state.get('uri', ''),
+                          state.get('Title', '')]
+            station = self.radio_station_name(candidates)
+            if station:
+                caption = station
+            elif title.lower().startswith(('http://', 'https://')):
+                caption = 'Internet radio'
             self.set_title(caption or fallback)
             lines = [x for x in (title, artist, album) if x]
             quality = []
@@ -253,6 +263,26 @@ class WiiMControl(Gtk.Window):
         except Exception:
             self.set_title(fallback)
             self.slider.set_tooltip_text(None)
+
+    def radio_station_name(self, candidates):
+        try:
+            stations = json.loads(args.radio_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+        def normalize(value):
+            value = str(value or '').strip()
+            try:
+                decoded = bytes.fromhex(value).decode('utf-8')
+                if decoded.startswith(('http://', 'https://')):
+                    value = decoded
+            except (ValueError, UnicodeError):
+                pass
+            return unquote(value).rstrip('/')
+        urls = {normalize(value) for value in candidates if value}
+        for name, url in stations.items():
+            if normalize(url) in urls:
+                return name
+        return None
 
     def command(self, cmd):
         try:
