@@ -9,13 +9,60 @@ import unicodedata
 import sys
 
 parser = argparse.ArgumentParser(description='WiiM desktop controller')
-parser.add_argument('--ip', default='192.168.8.193', help='WiiM IP address (default: %(default)s)')
-parser.add_argument('--radio-file', type=Path, default=Path(__file__).resolve().with_name('radio-stations.json'), help='Radio station JSON file (default: next to script)')
+parser.add_argument('--ip', help='Override the configured WiiM IP address')
+parser.add_argument('--config', type=Path, default=Path(__file__).resolve().with_name('config.json'), help='Configuration JSON file (default: next to script)')
 parser.add_argument('--action', choices=['volume-up', 'volume-down', 'mute', 'play-pause', 'next', 'previous', 'pause', 'resume', 'poweroff'], help='Execute an action and exit without opening the GUI')
 args = parser.parse_args()
-WIIM_IP = args.ip
-VOLUME_STEP = 5
-MAX_VOLUME = 50
+def read_config():
+    with args.config.expanduser().open(encoding='utf-8') as source:
+        data = json.load(source)
+    if not isinstance(data, dict):
+        raise ValueError('Configuration must be a JSON object')
+    return data
+
+
+def load_stations():
+    stations = read_config().get('radio_stations', {})
+    if not isinstance(stations, dict):
+        raise ValueError('radio_stations must be an object of names and URLs')
+    return stations
+
+
+def integer(section, key, default, minimum, maximum):
+    value = section.get(key, default)
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f'{key} must be an integer between {minimum} and {maximum}')
+    return value
+
+
+try:
+    # A missing default file permits CLI use with built-in defaults;
+    # explicitly selected files must exist.
+    if not args.config.exists() and '--config' not in sys.argv and not any(a.startswith('--config=') for a in sys.argv):
+        config = {}
+    else:
+        config = read_config()
+    wiim = config.get('wiim', {})
+    audio = config.get('audio', {})
+    interface = config.get('interface', {})
+    if not all(isinstance(x, dict) for x in (wiim, audio, interface)):
+        raise ValueError('wiim, audio and interface must be JSON objects')
+    WIIM_IP = args.ip or wiim.get('ip', '192.168.8.193')
+    if not isinstance(WIIM_IP, str) or not WIIM_IP.strip():
+        raise ValueError('wiim.ip must be a nonempty string')
+    TIMEOUT = wiim.get('timeout', 2)
+    if type(TIMEOUT) not in (int, float) or not 0 < TIMEOUT <= 60:
+        raise ValueError('wiim.timeout must be greater than 0 and at most 60 seconds')
+    REFRESH_INTERVAL = integer(wiim, 'refresh_interval', 3, 1, 3600)
+    VOLUME_STEP = integer(audio, 'volume_step', 5, 1, 100)
+    MAX_VOLUME = integer(audio, 'max_volume', 50, 1, 100)
+    ALWAYS_ON_TOP = interface.get('always_on_top', True)
+    if type(ALWAYS_ON_TOP) is not bool:
+        raise ValueError('interface.always_on_top must be true or false')
+    RADIO_WIDTH = integer(interface, 'radio_window_width', 340, 180, 4000)
+    RADIO_HEIGHT = integer(interface, 'radio_window_height', 420, 180, 4000)
+except (OSError, ValueError) as exc:
+    parser.error(f'Cannot load configuration: {exc}')
 ssl_context = ssl._create_unverified_context()
 
 
@@ -23,7 +70,7 @@ def api(command):
     # Encode the command as one query value, including any nested URL parameters.
     encoded = quote(command, safe=':/')
     url = f'https://{WIIM_IP}/httpapi.asp?command={encoded}'
-    with urllib.request.urlopen(url, context=ssl_context, timeout=2) as response:
+    with urllib.request.urlopen(url, context=ssl_context, timeout=TIMEOUT) as response:
         return response.read().decode()
 
 
@@ -72,7 +119,7 @@ class WiiMControl(Gtk.Window):
         super().__init__(title=f'WiiM — {WIIM_IP}')
         self.set_default_size(320, -1)
         self.set_border_width(6)
-        self.set_keep_above(True)
+        self.set_keep_above(ALWAYS_ON_TOP)
         self.set_resizable(False)
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.add(layout)
@@ -113,7 +160,7 @@ class WiiMControl(Gtk.Window):
         layout.pack_start(controls, False, False, 0)
         self.connect('destroy', Gtk.main_quit)
         self.refresh()
-        GLib.timeout_add_seconds(3, self.refresh)
+        GLib.timeout_add_seconds(REFRESH_INTERVAL, self.refresh)
 
     def show_radio(self, _button):
         # Reload on every opening, so editing the JSON never requires a restart.
@@ -124,8 +171,8 @@ class WiiMControl(Gtk.Window):
         self.radio_window = window
         window.set_transient_for(self)
         window.set_destroy_with_parent(True)
-        window.set_keep_above(True)
-        window.set_default_size(340, 420)
+        window.set_keep_above(ALWAYS_ON_TOP)
+        window.set_default_size(RADIO_WIDTH, RADIO_HEIGHT)
         window.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
         window.connect('destroy', self.radio_window_closed)
         window.connect('key-press-event', self.radio_key_press)
@@ -133,7 +180,7 @@ class WiiMControl(Gtk.Window):
         box.set_border_width(5)
         window.add(box)
         try:
-            stations = json.loads(args.radio_file.read_text(encoding='utf-8'))
+            stations = load_stations()
             if not isinstance(stations, dict) or not stations:
                 raise ValueError('Expected a nonempty JSON object of station names and URLs')
             for name, url in stations.items():
@@ -266,7 +313,7 @@ class WiiMControl(Gtk.Window):
 
     def radio_station_name(self, candidates):
         try:
-            stations = json.loads(args.radio_file.read_text(encoding='utf-8'))
+            stations = load_stations()
         except (OSError, ValueError):
             return None
         def normalize(value):
